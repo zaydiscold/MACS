@@ -1483,7 +1483,6 @@ class TwoConditionScores:
         c2tp: cython.int
         c2cp: cython.int
         minp: cython.int
-        pre_p: cython.int
         c1tv: cython.float
         c1cv: cython.float
         c2tv: cython.float
@@ -1497,8 +1496,6 @@ class TwoConditionScores:
         c1cvn = iter(cond1_control_vs).__next__
         c2tvn = iter(cond2_treat_vs).__next__
         c2cvn = iter(cond2_control_vs).__next__
-
-        pre_p = 0
 
         try:
             c1tp = c1tpn()
@@ -1515,8 +1512,7 @@ class TwoConditionScores:
 
             while True:
                 minp = min(c1tp, c1cp, c2tp, c2cp)
-                self.add(chrname, pre_p, c1tv, c1cv, c2tv, c2cv)
-                pre_p = minp
+                self.add(chrname, minp, c1tv, c1cv, c2tv, c2cv)
                 if c1tp == minp:
                     c1tp = c1tpn()
                     c1tv = c1tvn()

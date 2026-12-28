@@ -199,8 +199,7 @@ def regions(path):
 
 
 def lengths(rows):
-    """(chrom, length) of each region: the part of the output that does
-    not depend on where regions are placed."""
+    """(chrom, length) of each region."""
     return [(r[0], int(r[2]) - int(r[1])) for r in rows]
 
 
@@ -276,11 +275,12 @@ def test_cutoff_in_file_names(macs3_argparser, four, tmp_path, cutoff,
 # -C, -l, -g, --d1/--d2 against the reference
 # ------------------------------------
 
-def assert_lengths_match(outdir, prefix, cutoff, ref):
+def assert_regions_match(outdir, prefix, cutoff, ref):
     files = prefix_files(outdir, prefix, cutoff)
     for cat in CATS:
-        exp = [(c, e - s) for c, s, e, _ in ref[cat]]
-        assert lengths(regions(files[cat])) == exp, cat
+        exp = [(c, s, e) for c, s, e, _ in ref[cat]]
+        got = [(r[0], int(r[1]), int(r[2])) for r in regions(files[cat])]
+        assert got == exp, cat
 
 
 @pytest.mark.parametrize("cutoff", [3.0, 10.0, 20.0, 46.0, 47.0])
@@ -291,7 +291,7 @@ def test_cutoff(macs3_argparser, four, tmp_path, cutoff):
     nothing passes."""
     call(macs3_argparser, argv4(four) + ["-C", cutoff, "--outdir", tmp_path,
                                          "--o-prefix", "D"])
-    assert_lengths_match(tmp_path, "D", cutoff, reference(cutoff=cutoff))
+    assert_regions_match(tmp_path, "D", cutoff, reference(cutoff=cutoff))
 
 
 @pytest.mark.parametrize("minlen, n_regions", [
@@ -302,7 +302,7 @@ def test_min_len(macs3_argparser, four, tmp_path, minlen, n_regions):
                                          "--o-prefix", "D"])
     ref = reference(minlen=int(minlen))
     assert sum(len(v) for v in ref.values()) == n_regions
-    assert_lengths_match(tmp_path, "D", 3.0, ref)
+    assert_regions_match(tmp_path, "D", 3.0, ref)
 
 
 @pytest.mark.parametrize("maxgap, chr2_lengths", [
@@ -316,7 +316,7 @@ def test_max_gap(macs3_argparser, four, tmp_path, maxgap, chr2_lengths):
     ref = reference(maxgap=int(maxgap))
     assert [e - s for c, s, e, _ in ref["cond1"] if c == "chr2"] == \
         chr2_lengths
-    assert_lengths_match(tmp_path, "D", 3.0, ref)
+    assert_regions_match(tmp_path, "D", 3.0, ref)
 
 
 @pytest.mark.parametrize("d1, d2, counts", [
@@ -337,7 +337,29 @@ def test_depths(macs3_argparser, four, tmp_path, d1, d2, counts):
                                          tmp_path, "--o-prefix", "D"])
     ref = reference(d1=float(d1), d2=float(d2))
     assert tuple(len(ref[c]) for c in CATS) == counts
-    assert_lengths_match(tmp_path, "D", 3.0, ref)
+    assert_regions_match(tmp_path, "D", 3.0, ref)
+
+
+def test_region_covers_the_enriched_interval(macs3_argparser, write_bedgraph,
+                                             tmp_path):
+    """Regions sit on the enriched intervals, also when the intervals next
+    to them have other lengths. The region must not be placed on the
+    interval before the enriched one."""
+    f = {"t1": [("chr1", 0, 10000, 2), ("chr1", 10000, 11000, 60),
+                ("chr1", 11000, 50000, 2)],
+         "t2": [("chr1", 0, 30000, 2), ("chr1", 30000, 30500, 60),
+                ("chr1", 30500, 50000, 2)],
+         "c1": [("chr1", 0, 50000, 2)],
+         "c2": [("chr1", 0, 50000, 2)]}
+    f = {k: write_bedgraph(v, name="%s.bdg" % k) for k, v in f.items()}
+    call(macs3_argparser, argv4(f) + ["--outdir", tmp_path, "--o-prefix",
+                                      "D"])
+    files = prefix_files(tmp_path, "D", 3.0)
+    assert [r[:3] for r in regions(files["cond1"])] == [
+        ("chr1", "10000", "11000")]
+    assert [r[:3] for r in regions(files["cond2"])] == [
+        ("chr1", "30000", "30500")]
+    assert regions(files["common"]) == []
 
 
 def test_depth_long_option_names(macs3_argparser, four, tmp_path):
@@ -558,12 +580,8 @@ def run_ctcf(argparser, test_dir, outdir, outopt):
 def test_ctcf_matches_standard(macs3_argparser, test_dir, tmp_path, outopt,
                                names):
     """The three files have the upstream track lines, the region names
-    follow <prefix><n>, and there is no condition-2 or common region
-    (the independent reference below finds none either).
-
-    The coordinates and scores of the stored standard files carry a
-    one-interval shift (they were made with float64 score sums, so their
-    scores are not truncated), so they are not compared here.
+    follow <prefix><n>, the regions are those of the stored standard
+    files, and there is no condition-2 or common region.
     """
     run_ctcf(macs3_argparser, test_dir, tmp_path, outopt)
     std_dir = test_dir / "standard_results_bdgdiff"
@@ -576,6 +594,10 @@ def test_ctcf_matches_standard(macs3_argparser, test_dir, tmp_path, outopt,
     assert len(rows) > 600
     assert [r[3] for r in rows] == ["%s%d" % (prefix, i + 1)
                                     for i in range(len(rows))]
+    std = regions(std_dir / names[0])
+    assert [r[:4] for r in rows] == [r[:4] for r in std]
+    assert [float(r[4]) for r in rows] == pytest.approx(
+        [float(r[4]) for r in std], abs=1e-3)
     assert len(lines(tmp_path / names[1])) == 1
     assert len(lines(tmp_path / names[2])) == 1
 
